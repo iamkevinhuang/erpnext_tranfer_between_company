@@ -284,6 +284,7 @@ doc_events = {
         "validate": "pt_transfer.transfer.validate",
         "on_update": "pt_transfer.transfer.on_update",
         "before_submit": "pt_transfer.transfer.before_submit",
+        "on_submit": "pt_transfer.transfer.on_submit",
         "on_cancel": "pt_transfer.transfer.on_cancel",
         "on_trash": "pt_transfer.transfer.on_trash",
     }

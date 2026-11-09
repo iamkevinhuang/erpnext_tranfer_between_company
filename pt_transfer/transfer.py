@@ -60,20 +60,70 @@ def validate(doc, method=None):
         frappe.throw(f"Ubah melalui dokumen Transfer Out: {doc.get(F_PAIR)}")
 
 
+def _clone_serial_bundle(src_bundle_name, item_code, warehouse, voucher_no):
+    src = frappe.get_doc("Serial and Batch Bundle", src_bundle_name)
+    serials = [e.serial_no for e in src.entries]
+
+    new_bundle = frappe.get_doc({
+        "doctype": "Serial and Batch Bundle",
+        "item_code": item_code,
+        "warehouse": warehouse,
+        "voucher_type": "Stock Entry",
+        "voucher_no": voucher_no,
+        "type_of_transaction": "Inward",
+        "entries": [{"serial_no": sn, "qty": 1} for sn in serials],
+    })
+    new_bundle.flags.ignore_permissions = True
+    new_bundle.insert()
+    return new_bundle.name, len(serials)
+
+
 def _copy_items(out, inn):
+    # hapus bundle In lama sebelum menyusun ulang baris (hindari bundle yatim saat edit berulang)
+    if inn.name and not inn.is_new():
+        for old_r in inn.items:
+            if old_r.serial_and_batch_bundle:
+                try:
+                    frappe.delete_doc(
+                        "Serial and Batch Bundle", old_r.serial_and_batch_bundle,
+                        ignore_permissions=True, force=True
+                    )
+                except Exception:
+                    pass  # bundle mungkin sudah terpakai/submitted; biarkan ERPNext yang urus lewat replace
+
     inn.set("items", [])
     for r in out.items:
+        t_warehouse = _receiving_warehouse(r.s_warehouse, out.company, out.get(F_COMPANY))
         inn.append("items", {
             "item_code": r.item_code,
             "qty": r.qty,
             "uom": r.uom,
             "conversion_factor": r.conversion_factor,
-            "t_warehouse": _receiving_warehouse(
-                r.s_warehouse, out.company, out.get(F_COMPANY)
-            ),
+            "t_warehouse": t_warehouse,
             "basic_rate": r.basic_rate or r.valuation_rate,
             "allow_zero_valuation_rate": r.allow_zero_valuation_rate,
+            # dibawa sementara untuk diproses setelah inn punya nama
+            "serial_no": r.serial_no if r.use_serial_batch_fields else None,
+            "use_serial_batch_fields": r.use_serial_batch_fields,
         })
+
+    # simpan dulu agar inn.name final (dibutuhkan bundle)
+    inn.flags.ignore_permissions = True
+    inn.save()
+
+    # tahap kedua: klon bundle untuk baris yang pakai Serial and Batch Bundle
+    needs_second_save = False
+    for src_r, dst_r in zip(out.items, inn.items):
+        if not src_r.use_serial_batch_fields and src_r.serial_and_batch_bundle:
+            bundle_name, qty_count = _clone_serial_bundle(
+                src_r.serial_and_batch_bundle, dst_r.item_code, dst_r.t_warehouse, inn.name
+            )
+            dst_r.serial_and_batch_bundle = bundle_name
+            dst_r.qty = qty_count
+            needs_second_save = True
+
+    if needs_second_save:
+        inn.save()
 
 
 def on_update(doc, method=None):
@@ -95,27 +145,30 @@ def on_update(doc, method=None):
             inn.set(F_PAIR, doc.name)
         inn.posting_date = doc.posting_date
         inn.posting_time = doc.posting_time
-        _copy_items(doc, inn)
-        inn.flags.ignore_permissions = True
-        inn.save()
+        _copy_items(doc, inn)   # sekarang sudah mencakup save
         if doc.get(F_PAIR) != inn.name:
             doc.db_set(F_PAIR, inn.name, update_modified=False)
 
     _run_sync(work)
 
-
 def before_submit(doc, method=None):
+    # hanya menjaga: In tidak boleh disubmit langsung oleh user
     if doc.stock_entry_type == IN and not _syncing():
         frappe.throw(f"Submit melalui dokumen Transfer Out: {doc.get(F_PAIR)}")
-    if doc.stock_entry_type == OUT:
-        def work():
-            inn = frappe.get_doc("Stock Entry", doc.get(F_PAIR))
-            inn.flags.ignore_permissions = True
-            _copy_items(doc, inn)   # segarkan qty dan rate terakhir
-            inn.save()
-            inn.submit()
-        _run_sync(work)
 
+
+def on_submit(doc, method=None):
+    # di sini Out sudah benar-benar selesai memindahkan stok keluar,
+    # jadi aman untuk submit In (serial sudah tidak "aktif" di gudang asal)
+    if doc.stock_entry_type != OUT or _syncing():
+        return
+
+    def work():
+        inn = frappe.get_doc("Stock Entry", doc.get(F_PAIR))
+        inn.flags.ignore_permissions = True
+        _copy_items(doc, inn)   # sudah termasuk save
+        inn.submit()
+    _run_sync(work)
 
 def on_cancel(doc, method=None):
     if _syncing() or not doc.get(F_PAIR):
