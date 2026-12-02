@@ -170,19 +170,21 @@ def on_submit(doc, method=None):
         inn.submit()
     _run_sync(work)
 
-def on_cancel(doc, method=None):
-    if _syncing() or not doc.get(F_PAIR):
+def before_cancel(doc, method=None):
+    if _syncing():
+        return
+    pair = doc.get(F_PAIR)
+    if not pair or not frappe.db.exists("Stock Entry", pair):
         return
     if doc.stock_entry_type == IN:
-        frappe.throw(f"Batalkan melalui dokumen Transfer Out: {doc.get(F_PAIR)}")
+        frappe.throw(f"Batalkan melalui dokumen Transfer Out: {pair}")
     if doc.stock_entry_type == OUT:
         def work():
-            inn = frappe.get_doc("Stock Entry", doc.get(F_PAIR))
+            inn = frappe.get_doc("Stock Entry", pair)
             inn.flags.ignore_permissions = True
             if inn.docstatus == 1:
                 inn.cancel()
         _run_sync(work)
-
 
 def on_trash(doc, method=None):
     if _syncing():
