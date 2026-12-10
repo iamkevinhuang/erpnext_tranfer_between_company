@@ -143,6 +143,8 @@ def on_update(doc, method=None):
             inn.set(F_COMPANY, doc.company)
             inn.set(F_SO, doc.get(F_SO))
             inn.set(F_PAIR, doc.name)
+        # wajib: tanpa ini ERPNext menimpa tanggal In dengan hari ini saat validate
+        inn.set_posting_time = 1
         inn.posting_date = doc.posting_date
         inn.posting_time = doc.posting_time
         _copy_items(doc, inn)   # sekarang sudah mencakup save
@@ -166,6 +168,9 @@ def on_submit(doc, method=None):
     def work():
         inn = frappe.get_doc("Stock Entry", doc.get(F_PAIR))
         inn.flags.ignore_permissions = True
+        inn.set_posting_time = 1
+        inn.posting_date = doc.posting_date
+        inn.posting_time = doc.posting_time
         _copy_items(doc, inn)   # sudah termasuk save
         inn.submit()
     _run_sync(work)
