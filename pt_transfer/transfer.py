@@ -60,12 +60,13 @@ def validate(doc, method=None):
         frappe.throw(f"Ubah melalui dokumen Transfer Out: {doc.get(F_PAIR)}")
 
 
-def _clone_serial_bundle(src_bundle_name, item_code, warehouse, voucher_no):
+def _clone_serial_bundle(src_bundle_name, item_code, warehouse, voucher_no, company):
     src = frappe.get_doc("Serial and Batch Bundle", src_bundle_name)
     serials = [e.serial_no for e in src.entries]
 
     new_bundle = frappe.get_doc({
         "doctype": "Serial and Batch Bundle",
+        "company": company,
         "item_code": item_code,
         "warehouse": warehouse,
         "voucher_type": "Stock Entry",
@@ -76,7 +77,6 @@ def _clone_serial_bundle(src_bundle_name, item_code, warehouse, voucher_no):
     new_bundle.flags.ignore_permissions = True
     new_bundle.insert()
     return new_bundle.name, len(serials)
-
 
 def _copy_items(out, inn):
     # hapus bundle In lama sebelum menyusun ulang baris (hindari bundle yatim saat edit berulang)
@@ -116,7 +116,7 @@ def _copy_items(out, inn):
     for src_r, dst_r in zip(out.items, inn.items):
         if not src_r.use_serial_batch_fields and src_r.serial_and_batch_bundle:
             bundle_name, qty_count = _clone_serial_bundle(
-                src_r.serial_and_batch_bundle, dst_r.item_code, dst_r.t_warehouse, inn.name
+                src_r.serial_and_batch_bundle, dst_r.item_code, dst_r.t_warehouse, inn.name, inn.company
             )
             dst_r.serial_and_batch_bundle = bundle_name
             dst_r.qty = qty_count
